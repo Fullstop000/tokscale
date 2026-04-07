@@ -165,6 +165,7 @@ pub fn scan_directory(root: &str, pattern: &str) -> Vec<PathBuf> {
                 "wire.jsonl" => file_name == "wire.jsonl",
                 "ui_messages.json" => file_name == "ui_messages.json",
                 "session-usage.json" => file_name == "session-usage.json",
+                "events.jsonl" => file_name == "events.jsonl",
                 _ => false,
             }
         })
@@ -320,6 +321,7 @@ pub fn scan_all_clients_with_env_strategy(
                 | ClientId::Kilo
                 | ClientId::Hermes
                 | ClientId::Crush
+                | ClientId::Copilot
         ) {
             continue;
         }
@@ -501,6 +503,16 @@ pub fn scan_all_clients_with_env_strategy(
             .resolve_path_with_env_strategy(home_dir, use_env_roots);
         if std::path::Path::new(&hermes_db_path).exists() {
             result.hermes_db = Some(PathBuf::from(hermes_db_path));
+        }
+    }
+
+    if enabled.contains(&ClientId::Copilot) {
+        let copilot_path = ClientId::Copilot
+            .data()
+            .resolve_path_with_env_strategy(home_dir, use_env_roots);
+        let files = scan_directory(&copilot_path, "events.jsonl");
+        for file in files {
+            result.get_mut(ClientId::Copilot).push(file);
         }
     }
 
@@ -862,6 +874,16 @@ mod tests {
         fs::create_dir_all(&server).unwrap();
         File::create(local.join("ui_messages.json")).unwrap();
         File::create(server.join("ui_messages.json")).unwrap();
+    }
+
+    fn setup_mock_copilot_dir(base: &std::path::Path) {
+        let copilot_path = base.join(".copilot/session-state/test-uuid-123");
+        fs::create_dir_all(&copilot_path).unwrap();
+        let mut file = File::create(copilot_path.join("events.jsonl")).unwrap();
+        file.write_all(b"{}").unwrap();
+        // Also create workspace.yaml
+        let mut yaml = File::create(copilot_path.join("workspace.yaml")).unwrap();
+        yaml.write_all(b"cwd: /test/workspace\n").unwrap();
     }
 
     fn setup_mock_crush_registry(registry_path: &Path, projects_json: &str) {
@@ -1387,6 +1409,18 @@ mod tests {
             .get(ClientId::KiloCode)
             .iter()
             .all(|p| p.ends_with("ui_messages.json")));
+    }
+
+    #[test]
+    fn test_scan_all_clients_copilot() {
+        let dir = TempDir::new().unwrap();
+        let home = dir.path();
+        setup_mock_copilot_dir(home);
+
+        let result = scan_all_clients(home.to_str().unwrap(), &["copilot".to_string()]);
+        assert_eq!(result.get(ClientId::Copilot).len(), 1);
+        assert!(result.get(ClientId::Copilot)[0]
+            .ends_with("events.jsonl"));
     }
 
     #[test]
